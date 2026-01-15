@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dominó</title>
+
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      #top-bar {
+        display: flex;
+        flex: 0 0 auto;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 10px;
+        background: #222;
+        color: white;
+      }
+
+      #layout {
+        flex: 1; /* ocupa lo que queda */
+        display: grid;
+        grid-template-columns: 65% 35%;
+        min-height: 0; /* 🔥 CLAVE anti-scroll */
+      }
+
+      #btn-init {
+        padding: 8px 14px;
+        font-size: 14px;
+      }
+
+      /* ===== MESA ===== */
+      #zona-mesa {
+        height: 100%;
+        padding: 10px;
+        background: #ddd;
+        display: flex;
+        flex-direction: column;
+      }
+
+      #mesa {
+        flex: 1;
+        position: relative;
+        background: white;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+
+      /* ===== JUGADORES ===== */
+      #zona-jugadores {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 10px;
+      }
+
+      .jugador {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .jugador.activo {
+        border: 3px solid #2ecc71;
+        background: #eafff0;
+      }
+
+      .jugador.inactivo {
+        opacity: 0.5;
+      }
+
+      .mano {
+        flex: 1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        overflow-y: auto;
+      }
+
+      /* ===== FICHAS ===== */
+      .ficha {
+        width: 60px;
+        height: 30px;
+        border: 2px solid black;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        font-weight: bold;
+        cursor: pointer;
+      }
+
+      #mesa .ficha {
+        position: absolute;
+      }
+
+      .vertical {
+        transform: rotate(90deg);
+        transform-origin: center center;
+      }
+
+      .mazo-info {
+        padding: 10px;
+        background: white;
+        border-radius: 8px;
+        font-weight: bold;
+        flex: 0 0 auto; /* NO crece */
+      }
+    </style>
+  </head>
+
+  <body>
+    <header id="top-bar">
+      <h1>🎲 Dominó</h1>
+      <button id="btn-init" onclick="init()">Iniciar juego</button>
+    </header>
+
+    <main id="layout">
+      <section id="zona-mesa">
+        <h2>🟦 Mesa</h2>
+        <div id="mesa"></div>
+      </section>
+
+      <aside id="zona-jugadores">
+        <div class="jugador" id="jugador1">
+          <h2>Jugador 1</h2>
+          <div id="mano-jugador1" class="mano"></div>
+          <button onclick="robar('jugador1')">Robar</button>
+        </div>
+
+        <div class="jugador" id="jugador2">
+          <h2>Jugador 2</h2>
+          <div id="mano-jugador2" class="mano"></div>
+          <button onclick="robar('jugador2')">Robar</button>
+        </div>
+
+        <div class="mazo-info">🟨 Mazo restante: <span id="mazo"></span></div>
+      </aside>
+    </main>
+
+    <script>
+      const TILE_W = 60;
+      const TILE_H = 30;
+      const GAP = 6;
+
+      const DIR = {
+        RIGHT: "right",
+        LEFT: "left",
+        UP: "up",
+        DOWN: "down",
+      };
+
+      const API = "";
+      let turnoActual = null;
+
+      function fichaHTML(ficha, jugador) {
+        const d = document.createElement("div");
+        d.className = "ficha";
+        d.textContent = `${ficha[0]} | ${ficha[1]}`;
+
+        if (jugador === turnoActual) {
+          d.onclick = () => jugar(jugador, ficha);
+        } else {
+          d.style.pointerEvents = "none";
+          d.style.opacity = "0.4";
+        }
+
+        return d;
+      }
+
+      function aplicarTurno() {
+        ["jugador1", "jugador2"].forEach((id) => {
+          const div = document.getElementById(id);
+          const activo = id === turnoActual;
+
+          div.classList.toggle("activo", activo);
+          div.classList.toggle("inactivo", !activo);
+
+          div.querySelectorAll("button").forEach((btn) => {
+            btn.disabled = !activo;
+          });
+        });
+      }
+
+      function colocarFicha(el, cursor, vertical) {
+        let w = TILE_W;
+        let h = TILE_H;
+
+        if (vertical) {
+          el.classList.add("vertical");
+          w = TILE_H;
+          h = TILE_W;
+        }
+
+        // clamp positions to stay inside the mesa
+        const left = Math.max(
+          0,
+          Math.min(cursor.x, document.getElementById("mesa").clientWidth - w)
+        );
+        const top = Math.max(
+          0,
+          Math.min(cursor.y, document.getElementById("mesa").clientHeight - h)
+        );
+
+        el.style.left = `${left}px`;
+        el.style.top = `${top}px`;
+
+        // mover cursor según dirección REAL
+        if (cursor.dir === DIR.RIGHT) cursor.x += w + GAP;
+        if (cursor.dir === DIR.LEFT) cursor.x -= w + GAP;
+        if (cursor.dir === DIR.DOWN) cursor.y += h + GAP;
+        if (cursor.dir === DIR.UP) cursor.y -= h + GAP;
+      }
+
+      // ahora necesitaGiro toma en cuenta el tamaño real de la ficha que vamos a colocar
+      function necesitaGiro(cursor, W, H, pieceW, pieceH) {
+        return (
+          cursor.x + pieceW > W - 20 ||
+          cursor.x < 20 ||
+          cursor.y + pieceH > H - 20 ||
+          cursor.y < 20
+        );
+      }
+
+      function girar(cursor) {
+        if (cursor.dir === DIR.RIGHT) cursor.dir = DIR.DOWN;
+        else if (cursor.dir === DIR.DOWN) cursor.dir = DIR.LEFT;
+        else if (cursor.dir === DIR.LEFT) cursor.dir = DIR.UP;
+        else if (cursor.dir === DIR.UP) cursor.dir = DIR.RIGHT;
+      }
+
+      function renderEstado(data) {
+        turnoActual = data.turno;
+        const mesa = document.getElementById("mesa");
+        mesa.innerHTML = "";
+
+        const W = mesa.clientWidth;
+        const H = mesa.clientHeight;
+
+        const cursor = {
+          x: W / 2,
+          y: H / 2,
+          dir: DIR.RIGHT,
+        };
+
+        data.juego.forEach((ficha) => {
+          const el = fichaHTML(ficha);
+          mesa.appendChild(el);
+
+          const esDoble = ficha[0] === ficha[1];
+
+          // decidir orientación según ficha y dirección
+          let vertical =
+            esDoble || cursor.dir === DIR.UP || cursor.dir === DIR.DOWN;
+          let pieceW = vertical ? TILE_H : TILE_W;
+          let pieceH = vertical ? TILE_W : TILE_H;
+
+          // si al colocar esta ficha nos salimos, giramos ANTES de colocar
+          if (necesitaGiro(cursor, W, H, pieceW, pieceH)) {
+            girar(cursor);
+            // recomputar orientación/tamaños tras girar
+            vertical =
+              esDoble || cursor.dir === DIR.UP || cursor.dir === DIR.DOWN;
+            pieceW = vertical ? TILE_H : TILE_W;
+            pieceH = vertical ? TILE_W : TILE_H;
+            // asegúrate que el cursor no quede fuera tras girar
+            cursor.x = Math.max(20, Math.min(cursor.x, W - 20 - pieceW));
+            cursor.y = Math.max(20, Math.min(cursor.y, H - 20 - pieceH));
+          }
+
+          colocarFicha(el, cursor, vertical);
+        });
+
+        /* ===== MANOS ===== */
+        for (const jugador in data.jugadores) {
+          const cont = document.getElementById(`mano-${jugador}`);
+          cont.innerHTML = "";
+          data.jugadores[jugador].forEach((f) =>
+            cont.appendChild(fichaHTML(f, jugador))
+          );
+        }
+
+        document.getElementById("mazo").textContent = data.mazo.length;
+
+        aplicarTurno();
+      }
+
+      function init() {
+        fetch(`${API}/init`)
+          .then((r) => r.json())
+          .then(renderEstado);
+        console.log("Juego iniciado");
+      }
+
+      function robar(jugador) {
+        fetch(`${API}/robar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jugador_id: jugador }),
+        })
+          .then((r) => r.json())
+          .then(renderEstado);
+      }
+
+      function jugar(jugador, ficha) {
+        fetch(`${API}/jugar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jugador_id: jugador, ficha: ficha }),
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (data.error) alert(data.error);
+            else renderEstado(data);
+          });
+      }
+    </script>
+  </body>
+</html>
